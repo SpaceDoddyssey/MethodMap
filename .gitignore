@@ -1,0 +1,13 @@
+bin/
+obj/
+.vscode/
+
+*.log
+*.tmp
+
+*.dll
+*.so
+*.dylib
+
+# Output
+*.dot
