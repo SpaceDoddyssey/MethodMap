@@ -4,57 +4,28 @@ using System.IO;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
+class MappedClass
+{
+    public string Name;
+    public readonly List<MappedMethod> Methods = new();
+}
+
+class MappedMethod
+{
+    public MappedClass DeclaringClass;
+    public string Name;  // Simple name
+    public string FullName; // Class.Method
+    public readonly List<MappedMethod> Calls = new();
+}
+
 class MethodCallGrapher
 {
-    static bool includeConstructors = false;
+    static Dictionary<string, MappedClass> classMap = new();
+    static Dictionary<string, MappedMethod> methodMap = new();
+    static List<(MappedMethod Caller, MappedMethod Callee)> edges = new();
+    static List<(string Caller, string Callee)> pendingEdges = new();
+    static Dictionary<(MappedMethod Caller, MappedMethod Callee), int> edgesCount = new();
 
-    //MARK: Checks
-    static bool IsIgnoredAssembly(string assemblyName)
-    {
-        // Skip Unity engine assemblies and Unity's source-generated glue.
-        if (assemblyName.StartsWith("Unity")) return true;
-        if (assemblyName.Contains("SourceGenerated")) return true;
-        return false;
-    }
-
-    static bool IsIgnoredClass(string fullName)
-    {
-        // Skip all .NET built-ins, UnityEngine types, and common utility patterns.
-        if (fullName.StartsWith("System")) return true;
-        if (fullName.StartsWith("UnityEngine")) return true;
-        if (fullName.StartsWith("UnityEditor")) return true;
-        if (fullName.StartsWith("TMPro")) return true;
-
-        // Common noise patterns:
-        if (fullName.Contains("Mathf")) return true;
-        if (fullName.Contains("RuntimeHelpers")) return true;
-        if (fullName.Contains("IDisposable")) return true;
-
-        return false;
-    }
-
-    static bool IsIgnoredMethod(string methodName)
-    {
-        if (methodName.StartsWith("<")) return true; // compiler-generated
-        if (methodName.Contains("b..")) return true; // lambda/anonymous
-        if (!includeConstructors && (methodName.EndsWith(".ctor") || methodName.EndsWith(".cctor"))) return true;
-        if (methodName.StartsWith("UnitySourceGenerated")) return true;
-        if (methodName.StartsWith("UnityEditor")) return true;
-        if (methodName.StartsWith("Shapes.")) return true;
-        if (methodName.StartsWith("System.")) return true;
-        if (methodName.Contains("_get_") || methodName.Contains("_set_")) return true; // trivial property access
-        return false;
-    }
-
-    static bool IsSyntheticType(string name)
-    {
-        // Skip Cecil's <Module> and anonymous display classes.
-        if (name.StartsWith("<")) return true;
-        if (name.Contains("__Anon")) return true;
-        if (name.Contains("<>")) return true;   // anonymous compiler-generated types
-        return false;
-    }
-    
     //MARK: Main
     public static void Main(string[] args)
     {
@@ -63,26 +34,44 @@ class MethodCallGrapher
 
         var asm = AssemblyDefinition.ReadAssembly(assemblyPath);
 
-        var calls = new List<(string Caller, string Callee)>();
-        var classes = new Dictionary<string, List<string>>();
+        ConstructInternalMap(asm);
+        WriteMarkup();
 
+        Console.WriteLine("methods.dot generated.");
+    }
+
+    //MARK: Internal Map
+    private static void ConstructInternalMap(AssemblyDefinition asm)
+    {
         foreach (var type in asm.MainModule.Types)
         {
             if (!type.IsClass) continue;
-            if (IsSyntheticType(type.Name)) continue;
+            if (FilterSettings.IsSyntheticType(type.Name)) continue;
 
             var className = type.FullName;
-            if (!classes.ContainsKey(className))
-                classes[className] = new List<string>();
+
+            if (!classMap.TryGetValue(className, out var classNode))
+            {
+                classNode = new MappedClass { Name = className };
+                classMap[className] = classNode;
+            }
 
             foreach (var method in type.Methods)
             {
                 if (!method.HasBody) continue;
-                Console.WriteLine($"Looking at {className} . {method.Name}");
 
-                var methodName = $"{className}.{method.Name}";
-                if(IsIgnoredMethod(methodName)) continue;
-                classes[className].Add(methodName);
+                var methodFullName = $"{className}.{method.Name}";
+                if (FilterSettings.IsIgnoredMethod(methodFullName)) continue;
+
+                var methodNode = new MappedMethod
+                {
+                    DeclaringClass = classNode,
+                    Name = method.Name,
+                    FullName = methodFullName
+                };
+
+                classNode.Methods.Add(methodNode);
+                methodMap[methodFullName] = methodNode;
 
                 foreach (var instr in method.Body.Instructions)
                 {
@@ -90,25 +79,39 @@ class MethodCallGrapher
                         instr.OpCode != OpCodes.Callvirt)
                         continue;
 
-                    if (instr.Operand is not MethodReference mr)
-                        continue;
+                    if (instr.Operand is not MethodReference methodRef) continue;
 
-                    // Now it is legal to reference mr
-                    var asmName = mr.DeclaringType.Module.Assembly.Name.Name;
-                    if (IsIgnoredAssembly(asmName))
-                        continue;
+                    var asmName = methodRef.DeclaringType.Module.Assembly.Name.Name;
+                    if (FilterSettings.IsIgnoredAssembly(asmName)) continue;
 
-                    var calleeClass = mr.DeclaringType.FullName;
-                    if (IsIgnoredClass(calleeClass))
-                        continue;
+                    var calleeClass = methodRef.DeclaringType.FullName;
+                    if (FilterSettings.IsIgnoredClass(calleeClass)) continue;
 
-                    var calleeName = $"{calleeClass}.{mr.Name}";
-                    
-                    calls.Add((methodName, calleeName));
+                    var calleeFullName = $"{calleeClass}.{methodRef.Name}";
+
+                    // SAVE NAME FOR LATER RESOLUTION
+                    pendingEdges.Add((methodFullName, calleeFullName));
                 }
             }
         }
 
+        // Resolve callee nodes now that all methods exist
+        foreach (var (callerName, calleeName) in pendingEdges)
+        {
+            if (!methodMap.TryGetValue(callerName, out var caller)) continue;
+            if (!methodMap.TryGetValue(calleeName, out var callee)) continue;
+
+            if (!caller.Calls.Contains(callee))
+            {
+                caller.Calls.Add(callee);
+                edges.Add((caller, callee));
+            }
+        }
+    }
+    
+    //MARK: Markup
+    private static void WriteMarkup()
+    {
         using (var writer = new StreamWriter("methods.dot"))
         {
             writer.WriteLine("digraph G {");
@@ -121,37 +124,27 @@ class MethodCallGrapher
             writer.WriteLine("  node [shape=box, style=\"filled, rounded\", fontsize=30, fillcolor=lightgrey, margin=0.2];");
 
             // Clusters = classes
-            foreach (var kvp in classes)
+            foreach (var mc in classMap.Values)
             {
-                var className = kvp.Key;
-                var clean = className.Replace('.', '_');
+                writer.WriteLine($"subgraph cluster_{mc.Name.Replace('.', '_')} {{");
+                writer.WriteLine($"  label=\"{mc.Name}\";");
+                writer.WriteLine("  style=\"filled, rounded\";");
 
-                writer.WriteLine($"  subgraph cluster_{clean} {{");
-                writer.WriteLine($"    label=\"{className}\";");
-                writer.WriteLine( "    style=\"filled, rounded\";");
-
-                foreach (var method in kvp.Value)
+                foreach (var mm in mc.Methods)
                 {
-                    var nodeName = method.Replace('.', '_');
-                    writer.WriteLine($"    \"{nodeName}\" [label=\"{method}\"];");
+                    writer.WriteLine($"  \"{mm.FullName.Replace('.', '_')}\" [label=\"{mm.Name}\"];");
                 }
 
-                writer.WriteLine("  }");
+                writer.WriteLine("}");
             }
 
-            // Edges
-            foreach (var (caller, callee) in calls)
+            foreach (var (caller, callee) in edges)
             {
-                if(callee.Contains("0...")) continue;
-                if(callee.StartsWith("Shapes.Draw")) continue;
-                var a = caller.Replace('.', '_');
-                var b = callee.Replace('.', '_');
-                writer.WriteLine($"  \"{a}\" -> \"{b}\";");
+                writer.WriteLine(
+                    $"\"{caller.FullName.Replace('.', '_')}\" -> \"{callee.FullName.Replace('.', '_')}\";");
             }
 
             writer.WriteLine("}");
         }
-
-        Console.WriteLine("methods.dot generated.");
     }
 }
