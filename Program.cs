@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Create_Window;
 
 class MappedClass
 {
@@ -38,6 +39,8 @@ class MethodCallGrapher
         WriteMarkup();
 
         Console.WriteLine("methods.dot generated.");
+
+        SDLRenderer.RenderWindow();
     }
 
     //MARK: Internal Map
