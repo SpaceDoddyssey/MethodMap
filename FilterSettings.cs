@@ -16,6 +16,8 @@ public class FilterSettings
         if (fullName.StartsWith("System")) return true;
         if (fullName.StartsWith("UnityEngine")) return true;
         if (fullName.StartsWith("UnityEditor")) return true;
+        if (fullName.Contains("UnitySourceGenerated")) return true;
+        if (fullName.Contains("DeviceUpdateOrder")) return true;
         if (fullName.StartsWith("TMPro")) return true;
 
         // Common noise patterns:

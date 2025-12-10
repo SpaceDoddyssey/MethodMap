@@ -1,17 +1,13 @@
-﻿using System;
-using System.Collections.Generic;
-using System.IO;
-using Mono.Cecil;
+﻿using Mono.Cecil;
 using Mono.Cecil.Cil;
-using Create_Window;
 
-class MappedClass
+public class MappedClass
 {
     public string Name;
     public readonly List<MappedMethod> Methods = new();
 }
 
-class MappedMethod
+public class MappedMethod
 {
     public MappedClass DeclaringClass;
     public string Name;  // Simple name
@@ -31,7 +27,7 @@ class MethodCallGrapher
     public static void Main(string[] args)
     {
         // Point this at your compiled assembly:
-        var assemblyPath = args.Length > 0 ? args[0] : "YourAssembly.dll";
+        var assemblyPath = args.Length > 0 ? args[0] : "C:\\Dev\\Unity\\Misc Projects\\MagitechMaker\\Library\\ScriptAssemblies\\Assembly-CSharp.dll";
 
         var asm = AssemblyDefinition.ReadAssembly(assemblyPath);
 
@@ -40,7 +36,7 @@ class MethodCallGrapher
 
         Console.WriteLine("methods.dot generated.");
 
-        SDLRenderer.RenderWindow();
+        SkiaRenderer.CreateImage([.. classMap.Values]);
     }
 
     //MARK: Internal Map
@@ -53,6 +49,10 @@ class MethodCallGrapher
 
             var className = type.FullName;
 
+            // Skip classes we don't care about (e.g. Unity generated glue)
+            if (FilterSettings.IsIgnoredClass(className))
+                continue;
+
             if (!classMap.TryGetValue(className, out var classNode))
             {
                 classNode = new MappedClass { Name = className };
@@ -64,7 +64,7 @@ class MethodCallGrapher
                 if (!method.HasBody) continue;
 
                 var methodFullName = $"{className}.{method.Name}";
-                if (FilterSettings.IsIgnoredMethod(methodFullName)) continue;
+                if (FilterSettings.IsIgnoredMethod(method.Name)) continue;
 
                 var methodNode = new MappedMethod
                 {
