@@ -22,7 +22,7 @@ using SkiaSharp;
 
 internal static class SkiaRenderer
 {
-    private static readonly SKPaint BoxPaint = new()
+    public static readonly SKPaint BoxPaint = new()
     {
         Color = SKColors.Blue,
         IsAntialias = true,
@@ -30,9 +30,16 @@ internal static class SkiaRenderer
         StrokeWidth = 2
     };
 
-    private static readonly SKPaint TextPaint = new()
+    public static readonly SKPaint TextPaint = new()
     {
         Color = SKColors.Blue,
+        IsAntialias = true,
+        Style = SKPaintStyle.Fill
+    };
+
+    public static readonly SKPaint DebugPaint = new()
+    {
+        Color = SKColors.Red,
         IsAntialias = true,
         Style = SKPaintStyle.Fill
     };
@@ -62,6 +69,7 @@ internal static class SkiaRenderer
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         using var stream = File.OpenWrite("output.png");
         data.SaveTo(stream);
+        Console.WriteLine("output.png generated");
     }
 
     // -------------------
@@ -153,28 +161,50 @@ internal static class SkiaRenderer
 
     private static void DrawEdges(SKCanvas canvas, List<ClassLayout> layouts)
     {
+        List<SKPoint> fromSideCenters = new List<SKPoint>();
         foreach (var layout in layouts)
+        foreach (var fromLayout in layout.Methods)
+        foreach (var callee in fromLayout.Method.Calls)
         {
-            foreach (var mLayout in layout.Methods)
-            {
-                var from = mLayout.Center;
+            var targetLayout = layouts.FirstOrDefault(l => l.Class == callee.DeclaringClass);
+            if (targetLayout == null) continue;
 
-                foreach (var callee in mLayout.Method.Calls)
-                {
-                    var targetLayout = layouts.FirstOrDefault(l => l.Class == callee.DeclaringClass);
-                    if (targetLayout == null) continue;
+            var toLayout = targetLayout.Methods.FirstOrDefault(ml => ml.Method == callee);
+            if (toLayout == null) continue;
 
-                    var toLayout = targetLayout.Methods.FirstOrDefault(ml => ml.Method == callee);
-                    if (toLayout == null) continue;
+            float shortestDistance = float.MaxValue;
+            // if(fromLayout.Method.Name == "AddEnergy"){
+            //     Console.WriteLine($"Bounds for method {fromLayout.Method.Name}: " + fromLayout.Bounds);
+            //     Console.WriteLine($"LeftCenter: {fromLayout.leftCenter}");
+            //     Console.WriteLine($"RightCenter: {fromLayout.rightCenter}");
+            //     Console.WriteLine($"TopCenter: {fromLayout.topCenter}");
+            //     Console.WriteLine($"BottomCenter: {fromLayout.bottomCenter}");
+            // }
+            List<SKPoint> fromSides = fromLayout.sideCenters;
+            List<SKPoint> toSides = toLayout.sideCenters;
+            SKPoint fromTarget = fromSides[0];
+            SKPoint toTarget = toSides[0];
 
-                    DrawArrow(canvas, from, toLayout.Center);
+            foreach(var fromSide in fromSides) {
+                foreach(var toSide in toSides) {
+                    // canvas.DrawCircle(fromSide, 4f, DebugPaint);
+                    float dist = (fromSide.X - toSide.X) * (fromSide.X - toSide.X)
+                               + (fromSide.Y - toSide.Y) * (fromSide.Y - toSide.Y);
+                    if (dist < shortestDistance) {
+                        shortestDistance = dist;
+                        fromTarget = fromSide;
+                        toTarget = toSide;
+                    }
                 }
             }
+
+            DrawArrow(canvas, fromTarget, toTarget);
         }
     }
 
     private static void DrawArrow(SKCanvas canvas, SKPoint a, SKPoint b)
     {
+        // Console.WriteLine("Drawing arrow from " + a + " to " + b);
         canvas.DrawLine(a, b, BoxPaint);
 
         var dir = new SKPoint(b.X - a.X, b.Y - a.Y);

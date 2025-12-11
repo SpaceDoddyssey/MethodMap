@@ -1,4 +1,5 @@
-﻿using Mono.Cecil;
+﻿#pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
+using Mono.Cecil;
 using Mono.Cecil.Cil;
 
 public class MappedClass
@@ -14,6 +15,7 @@ public class MappedMethod
     public string Name;  // Simple name
     public string FullName; // Class.Method
     public readonly List<MappedMethod> Calls = new();
+    public readonly List<MappedMethod> CalledBy = new();
     public ushort ClassWideRank = 0;
 }
 
@@ -112,6 +114,7 @@ class MethodCallGrapher
             if (!caller.Calls.Contains(callee))
             {
                 caller.Calls.Add(callee);
+                callee.CalledBy.Add(caller);
                 edges.Add((caller, callee));
             }
         }
@@ -154,6 +157,9 @@ class MethodCallGrapher
 
             foreach (var m in methods)
                 m.ClassWideRank = (ushort)ComputeRank(m, new HashSet<MappedMethod>());
+            
+            //Sort methods by rank
+            classNode.Methods.Sort((a, b) => b.ClassWideRank.CompareTo(a.ClassWideRank));
         }
     }
     

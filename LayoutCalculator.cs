@@ -1,3 +1,4 @@
+#pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
 using SkiaSharp;
 
 public class ClassLayout
@@ -16,6 +17,16 @@ public class MethodLayout
     public MappedMethod Method;
     public SKRect Bounds;
     public SKPoint Center;
+
+    public SKPoint leftCenter => Center + new SKPoint(Bounds.Left - (Bounds.Width / 2) - 6, 0);
+    public SKPoint rightCenter => Center + new SKPoint(Bounds.Right - (Bounds.Width / 2) + 6, 0);
+    public SKPoint topCenter => Center + new SKPoint(0, Bounds.Top);
+    public SKPoint bottomCenter => Center + new SKPoint(0, Bounds.Bottom + (Bounds.Height / 2));
+
+    public List<SKPoint> sideCenters => new List<SKPoint>
+    {
+        leftCenter, rightCenter, topCenter, bottomCenter
+    };
 }
 
 public static class LayoutCalculator
@@ -148,24 +159,29 @@ public static class LayoutCalculator
     // MARK: Positioning
     // -------------------
     private static void PositionClasses(
-        List<ClassLayout> layouts,
+        List<ClassLayout> classLayouts,
         Dictionary<MappedClass, int> classRanks)
     {
-        var layers = layouts.GroupBy(l => classRanks[l.Class])
+        var layers = classLayouts.GroupBy(l => classRanks[l.Class])
                             .OrderByDescending(g => g.Key);
 
         float yCursor = 20;
+        int i = 0;
+        int j = 0;
         foreach (var layer in layers)
         {
+            Console.WriteLine("-- Writing layer " + i);
+            i++;
             float xCursor = 20;
             float maxH = 0;
 
-            foreach (var layout in layer)
+            foreach (var classLayout in layer)
             {
-                layout.X = xCursor;
-                layout.Y = yCursor;
-                xCursor += layout.Width + 60;
-                maxH = Math.Max(maxH, layout.Height);
+    Console.WriteLine($"---- Layout {classLayout.Class.Name} at position {xCursor}, {yCursor}");
+                classLayout.X = xCursor;
+                classLayout.Y = yCursor;
+                xCursor += classLayout.Width + 60;
+                maxH = Math.Max(maxH, classLayout.Height);
             }
 
             yCursor += maxH + 80;
