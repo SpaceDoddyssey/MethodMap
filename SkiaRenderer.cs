@@ -111,7 +111,15 @@ internal static class SkiaRenderer
                     methodY + mLayout.Bounds.Height + 6
                 );
 
-                canvas.DrawRoundRect(methodRect, 4, 4, BoxPaint);
+                SKPaint methodBox = new SKPaint
+                {
+                    Color = SKColors.Blue,
+                    IsAntialias = true,
+                    Style = SKPaintStyle.Stroke,
+                    StrokeWidth = 2 + mLayout.Method.ClassWideRank
+                };
+
+                canvas.DrawRoundRect(methodRect, 4, 4, methodBox);
 
                 // Draw method text (aligned with padding inside method box)
                 canvas.DrawText(

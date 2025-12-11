@@ -5,6 +5,7 @@ public class MappedClass
 {
     public string Name;
     public readonly List<MappedMethod> Methods = new();
+    public ushort rank;
 }
 
 public class MappedMethod
@@ -13,6 +14,7 @@ public class MappedMethod
     public string Name;  // Simple name
     public string FullName; // Class.Method
     public readonly List<MappedMethod> Calls = new();
+    public ushort ClassWideRank = 0;
 }
 
 class MethodCallGrapher
@@ -59,6 +61,7 @@ class MethodCallGrapher
                 classMap[className] = classNode;
             }
 
+            //MARK: -- Methods
             foreach (var method in type.Methods)
             {
                 if (!method.HasBody) continue;
@@ -76,6 +79,7 @@ class MethodCallGrapher
                 classNode.Methods.Add(methodNode);
                 methodMap[methodFullName] = methodNode;
 
+                //MARK: -- Calls
                 foreach (var instr in method.Body.Instructions)
                 {
                     if (instr.OpCode != OpCodes.Call &&
@@ -98,6 +102,7 @@ class MethodCallGrapher
             }
         }
 
+        //MARK: -- Callstack
         // Resolve callee nodes now that all methods exist
         foreach (var (callerName, calleeName) in pendingEdges)
         {
@@ -110,9 +115,49 @@ class MethodCallGrapher
                 edges.Add((caller, callee));
             }
         }
+        
+        // --- ASSIGN CLASS-WIDE METHOD RANKS (longest path within each class) ---
+        foreach (var classNode in classMap.Values)
+        {
+            var methods = classNode.Methods;
+
+            // Build adjacency list: same-class call edges
+            var sameClassCalls = new Dictionary<MappedMethod, List<MappedMethod>>();
+            foreach (var m in methods)
+            {
+                sameClassCalls[m] = m.Calls
+                    .Where(c => c.DeclaringClass == classNode)
+                    .ToList();
+            }
+
+            var memo = new Dictionary<MappedMethod, int>();
+
+            int ComputeRank(MappedMethod m, HashSet<MappedMethod> stack)
+            {
+                // defend against cycles
+                if (stack.Contains(m))
+                    return 0;
+
+                if (memo.TryGetValue(m, out var cached))
+                    return cached;
+
+                stack.Add(m);
+
+                int rank = 0;
+                foreach (var child in sameClassCalls[m])
+                    rank = Math.Max(rank, 1 + ComputeRank(child, stack));
+
+                stack.Remove(m);
+                memo[m] = rank;
+                return rank;
+            }
+
+            foreach (var m in methods)
+                m.ClassWideRank = (ushort)ComputeRank(m, new HashSet<MappedMethod>());
+        }
     }
     
-    //MARK: Markup
+    //MARK: Graphviz
     private static void WriteMarkup()
     {
         using (var writer = new StreamWriter("methods.dot"))
